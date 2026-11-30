@@ -78,8 +78,8 @@ export class HybridService {
   }
 
   /** Build the Ship and Hybrid programs for the board. */
-  async build(projectPath: string, board: HardwareBoard, plan: HybridPlan): Promise<HybridBuild> {
-    const ship = await this.builds.compile(projectPath, board.fqbn);
+  async build(projectPath: string, board: HardwareBoard, plan: HybridPlan, signal?: AbortSignal): Promise<HybridBuild> {
+    const ship = await this.builds.compile(projectPath, board.fqbn, signal);
     if (!ship.ok) return { build: ship, ship, buildPath: "" };
     const shim = generateShim(plan, "kiungo_shim.h");
     const copy = join(this.opts.workDir, "sketch");
@@ -101,7 +101,7 @@ export class HybridService {
     await writeFile(join(copy, SKETCH_PROFILE_FILE), hybridProfile(original, board.fqbn, libraries, replaced));
     // The shim goes into every C++ file, the runtime and adapters included: they need its pin table.
     // The core's own files skip it (no marker on their include path).
-    const hybrid = await this.builds.compileFolder(copy, board.fqbn, [hybridFlags(join(copy, "kiungo_shim.h"))], this.opts.resources);
+    const hybrid = await this.builds.compileFolder(copy, board.fqbn, [hybridFlags(join(copy, "kiungo_shim.h"))], this.opts.resources, signal);
     // Problems in the copy are the sketch's: its file names are the same, its lines are put back by #line.
     const build: BuildResult = { ...hybrid.result, diagnostics: hybrid.result.diagnostics.map((d) => (d.file === "kiungo_shim.h" ? { ...d, file: null } : d)) };
     if (build.ok && ship.flash && build.flash && ship.ram && build.ram) {
@@ -114,13 +114,13 @@ export class HybridService {
     return { build, ship, buildPath: hybrid.buildPath };
   }
 
-  async upload(projectPath: string, port: string, board: HardwareBoard, plan: HybridPlan, platform: HostPlatform, onStage: (stage: "building" | "uploading") => void): Promise<UploadResult & { overheadNote?: string }> {
+  async upload(projectPath: string, port: string, board: HardwareBoard, plan: HybridPlan, platform: HostPlatform, onStage: (stage: "building" | "uploading") => void, signal?: AbortSignal): Promise<UploadResult & { overheadNote?: string }> {
     const started = performance.now();
     onStage("building");
-    const { build, buildPath } = await this.build(projectPath, board, plan);
-    if (!build.ok) return { ok: false, stage: "build", build, log: build.log, durationMs: Math.round(performance.now() - started) };
+    const { build, buildPath } = await this.build(projectPath, board, plan, signal);
+    if (!build.ok) return { ok: false, stage: "build", build, log: build.log, durationMs: Math.round(performance.now() - started), ...(build.stopped ? { stopped: build.stopped } : {}) };
     onStage("uploading");
-    const result = await this.builds.uploadFolder(join(this.opts.workDir, "sketch"), buildPath, port, board, platform, { libraryRoot: this.opts.resources });
+    const result = await this.builds.uploadFolder(join(this.opts.workDir, "sketch"), buildPath, port, board, platform, { libraryRoot: this.opts.resources }, signal);
     return { ...result, build, durationMs: Math.round(performance.now() - started) };
   }
 }

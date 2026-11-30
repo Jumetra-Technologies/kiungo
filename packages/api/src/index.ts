@@ -237,7 +237,12 @@ export interface BuildResult {
   ship?: { flash: { used: number; max: number }; ram: { used: number; max: number } };
   /** Everything the compiler said, for the build log. */
   log: string;
+  /** Kiungo ended it: the person pressed Stop, or it ran past its time limit. */
+  stopped?: StoppedBy;
 }
+
+/** Why a build or upload ended early: Stop was pressed, or it ran too long. */
+export type StoppedBy = "cancelled" | "timeout";
 
 /** A library in the Arduino library index. */
 export interface LibraryInfo {
@@ -275,6 +280,8 @@ export interface UploadResult {
   durationMs: number;
   /** The serial monitor was open on this port and was reopened after the upload. */
   monitorReopened?: boolean;
+  /** Kiungo ended the upload: Stop was pressed, or it ran past its time limit. */
+  stopped?: StoppedBy;
 }
 
 export type SerialOpenResult = { ok: true } | { ok: false; message: string };
@@ -354,6 +361,12 @@ export interface InvokeMap {
   "sketch:delete": { args: [projectPath: string, name: string]; result: SketchResult };
   /** Build the open project with its sketch.yaml profile. One build per project at a time: a second call gets the first's answer. */
   "build:compile": { args: [projectPath: string]; result: BuildResult };
+  /**
+   * Stop the project's build or upload now (plain or Hybrid): Arduino CLI and
+   * the uploader it started are ended, so the board's port is free again. The
+   * stopped call answers with `stopped: "cancelled"`. False when nothing was running.
+   */
+  "build:stop": { args: [projectPath: string]; result: boolean };
   /** The libraries the open project's sketch.yaml pins. */
   "libraries:list": { args: [projectPath: string]; result: ProfileLibrary[] };
   /** Search the Arduino library index for libraries that work on AVR boards. */
@@ -483,6 +496,7 @@ export const INVOKE_CHANNELS = [
   "sketch:rename",
   "sketch:delete",
   "build:compile",
+  "build:stop",
   "libraries:list",
   "libraries:search",
   "libraries:add",

@@ -323,6 +323,20 @@ async function whileUploading<T>(work: () => Promise<T>): Promise<T> {
     uploading--;
   }
 }
+/** Builds and uploads in flight, per project, so Stop can end them and free the board's port. */
+const jobs = new Map<string, Set<AbortController>>();
+async function stoppable<T>(projectPath: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const running = jobs.get(projectPath) ?? new Set<AbortController>();
+  running.add(controller);
+  jobs.set(projectPath, running);
+  try {
+    return await work(controller.signal);
+  } finally {
+    running.delete(controller);
+    if (!running.size && jobs.get(projectPath) === running) jobs.delete(projectPath);
+  }
+}
 const hostPlatform = process.platform === "win32" || process.platform === "darwin" ? process.platform : "linux";
 // ----- Kiungo's own updates -----
 /** beta or stable: the release workflow writes it into the packaged package.json (kiungo.updateChannel). */
@@ -453,7 +467,13 @@ const handlers: Handlers = {
   "sketch:create": (path, name) => (openProject(path) ? sketchFiles.create(path, name) : notOpen),
   "sketch:rename": (path, from, to) => (openProject(path) ? sketchFiles.rename(path, from, to) : notOpen),
   "sketch:delete": (path, name) => (openProject(path) ? sketchFiles.remove(path, name) : notOpen),
-  "build:compile": (path) => (openProject(path) ? buildService().compile(path) : { ok: false, diagnostics: [], durationMs: 0, message: notOpen.message, log: "" }),
+  "build:compile": (path) => (openProject(path) ? stoppable(path, (signal) => buildService().compile(path, undefined, signal)) : { ok: false, diagnostics: [], durationMs: 0, message: notOpen.message, log: "" }),
+  "build:stop": (path) => {
+    const running = isText(path) ? jobs.get(path) : undefined;
+    if (!running?.size) return false;
+    for (const controller of running) controller.abort();
+    return true;
+  },
   "libraries:list": (path) => (openProject(path) ? buildService().libraries(path) : []),
   "libraries:search": (query) => (typeof query === "string" ? buildService().search(query) : { ok: true, libraries: [] }),
   "libraries:add": (path, name, version) => {
@@ -496,7 +516,7 @@ const handlers: Handlers = {
     // The upload needs the port: close the monitor, and reopen it after.
     const reopen = serialMonitor().open?.port === port ? serialMonitor().open : null;
     if (reopen) serialMonitor().stop();
-    const result = await whileUploading(() => buildService().upload(path, port, board, hostPlatform, (stage) => mainWindow?.webContents.send("upload:stage", { projectPath: path, stage })));
+    const result = await whileUploading(() => stoppable(path, (signal) => buildService().upload(path, port, board, hostPlatform, (stage) => mainWindow?.webContents.send("upload:stage", { projectPath: path, stage }), signal)));
     // Boards reset after an upload; give the port a moment to come back.
     if (reopen) setTimeout(() => serialMonitor().start(reopen.port, reopen.baud), 1200);
     return { ...result, ...(reopen ? { monitorReopened: true } : {}) };
@@ -521,7 +541,7 @@ const handlers: Handlers = {
     // The upload and the link both need the port.
     hybridLink().stop();
     if (serialMonitor().open?.port === port) serialMonitor().stop();
-    const result = await whileUploading(() => hybridService(path).upload(path, port, board, parsed.plan, hostPlatform, (stage) => mainWindow?.webContents.send("upload:stage", { projectPath: path, stage })));
+    const result = await whileUploading(() => stoppable(path, (signal) => hybridService(path).upload(path, port, board, parsed.plan, hostPlatform, (stage) => mainWindow?.webContents.send("upload:stage", { projectPath: path, stage }), signal)));
     if (!result.ok) return result;
     const started = hybridLink().start(port);
     return started.ok ? result : { ...result, ok: false, problem: { id: "unknown" as const, title: started.message, steps: [] } };

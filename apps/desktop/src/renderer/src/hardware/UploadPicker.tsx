@@ -29,17 +29,20 @@ const withDevice = (target: UploadTarget, on: DetectedBoard): UploadTarget => ({
  *
  * A chosen board stays chosen while it's unplugged (it reads "unplugged"),
  * and is chosen again when it's back: on its port, or on a new port when USB
- * says it's the same board (its serial number, or its USB ID when only one
- * board has it). Nothing chosen: the first port that is one of this project's
+ * says it's the same board (its serial number, or, for a board without one,
+ * its USB ID when only one board has it). Nothing chosen: the first port that is one of this project's
  * boards. Returns `current` itself when nothing changes.
  */
 export function resolveTarget(current: UploadTarget | null, list: DetectedBoard[], targets: HardwareBoard[]): UploadTarget | null {
   if (current) {
     const here = list.find((b) => b.port === current.port);
     if (here && (!current.usbId || here.usbId === current.usbId)) return current;
-    const moved =
-      (current.serialNumber ? list.find((b) => b.serialNumber === current.serialNumber) : undefined) ??
-      (current.usbId && list.filter((b) => b.usbId === current.usbId).length === 1 ? list.find((b) => b.usbId === current.usbId) : undefined);
+    // A board with a serial number is followed only by it; one without (most clones), by its USB ID when no other board has it.
+    const moved = current.serialNumber
+      ? list.find((b) => b.serialNumber === current.serialNumber)
+      : current.usbId && list.filter((b) => b.usbId === current.usbId).length === 1
+        ? list.find((b) => b.usbId === current.usbId)
+        : undefined;
     if (moved) return { ...current, port: moved.port, usbId: moved.usbId, serialNumber: moved.serialNumber };
     // Its port is something else now, or it's unplugged: keep it, so another port is never used by surprise.
     if (here || current.usbId !== undefined) return current;

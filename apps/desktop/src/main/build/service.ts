@@ -16,7 +16,7 @@ import type { BuildResult, LibraryChange, LibraryInfo, LibrarySearchResult } fro
 import { checkSketchProfile, parseDiagnostics, readSketchProfile, type ProfileLibrary } from "@kiungo/core/build";
 import { SKETCH_DIR, SKETCH_FILE, SKETCH_PROFILE_FILE } from "@kiungo/core/project";
 import type { HardwareBoard } from "@kiungo/core/hardware/boards";
-import { uploadProblem, type HostPlatform, type UploadProblem } from "@kiungo/core/hardware/upload";
+import { UPLOAD_STOPPED, uploadProblem, uploadTimedOut, uploadTimeoutMs, type HostPlatform, type UploadProblem } from "@kiungo/core/hardware/upload";
 import { parseJson, type CliLocation, type CompileJson, type RunResult } from "../toolchain/arduino-cli";
 
 export const PROFILE = "kiungo";
@@ -25,7 +25,8 @@ export interface BuildServiceOptions {
   cli: () => CliLocation | null;
   /** Where builds go: one folder per project, kept so the next build is quick. */
   buildsDir: string;
-  run: (cli: CliLocation, args: string[], timeoutMs?: number) => Promise<RunResult>;
+  /** Runs Arduino CLI; aborting `signal` ends it (and what it started) early. */
+  run: (cli: CliLocation, args: string[], timeoutMs?: number, signal?: AbortSignal) => Promise<RunResult>;
   now?: () => number;
   /**
    * Asked before a project builds with libraries this computer hasn't built with
@@ -43,6 +44,16 @@ export interface BuildServiceOptions {
 export type BuildFrom = { projectPath: string } | { libraryRoot: string };
 
 const refused = (message: string): BuildResult => ({ ok: false, diagnostics: [], durationMs: 0, message, log: "" });
+
+/** How long a build may run. A first build downloads the board package and libraries, which takes a while on a slow connection. */
+export const BUILD_TIMEOUT_MS = 900_000;
+
+/** What a build that Kiungo ended says. */
+export function buildStopped(by: "cancelled" | "timeout"): string {
+  return by === "cancelled"
+    ? "Build stopped."
+    : `The build ran for ${BUILD_TIMEOUT_MS / 60_000} minutes, so Kiungo stopped it. A first build downloads the board package and libraries: check the internet connection, then build again.`;
+}
 
 const NO_CLI = "Arduino CLI isn't installed with this copy of Kiungo, so it can't build. Reinstall Kiungo, or in development run npm run fetch:arduino-cli in apps/desktop.";
 
@@ -106,6 +117,8 @@ export interface UploadOutcome {
   problem?: UploadProblem;
   log: string;
   durationMs: number;
+  /** Kiungo ended it: Stop was pressed, or it ran past its time limit. */
+  stopped?: "cancelled" | "timeout";
 }
 
 const CACHE_FILE = "kiungo-build.json";
@@ -139,18 +152,21 @@ export class BuildService {
     return join(this.options.buildsDir, fqbn ? `${id}-${fqbn.replace(/[^\w]+/g, "_")}` : id);
   }
 
-  /** Build the project, for its own board or, with `fqbn`, for another board with the same chip (a Nano for a Uno project). */
-  compile(projectPath: string, fqbn?: string): Promise<BuildResult> {
+  /**
+   * Build the project, for its own board or, with `fqbn`, for another board with the same chip (a Nano for a Uno project).
+   * Aborting `signal` stops it. A second call while one runs gets the first's answer.
+   */
+  compile(projectPath: string, fqbn?: string, signal?: AbortSignal): Promise<BuildResult> {
     const key = `${projectPath}\n${fqbn ?? ""}`;
     const existing = this.running.get(key);
     if (existing) return existing;
-    const job = this.doCompile(projectPath, fqbn).finally(() => this.running.delete(key));
+    const job = this.doCompile(projectPath, fqbn, signal).finally(() => this.running.delete(key));
     this.running.set(key, job);
     return job;
   }
 
-  private doCompile(projectPath: string, fqbn?: string): Promise<BuildResult> {
-    return this.compileAt(join(projectPath, SKETCH_DIR), this.buildPath(projectPath, fqbn), fqbn, [], { projectPath });
+  private doCompile(projectPath: string, fqbn?: string, signal?: AbortSignal): Promise<BuildResult> {
+    return this.compileAt(join(projectPath, SKETCH_DIR), this.buildPath(projectPath, fqbn), fqbn, [], { projectPath }, signal);
   }
 
   /**
@@ -180,12 +196,12 @@ export class BuildService {
   }
 
   /** Build a sketch folder that isn't a project's own (the Hybrid copy), in a build folder beside it. */
-  async compileFolder(sketchDir: string, fqbn: string, buildProperties: string[], libraryRoot: string): Promise<{ result: BuildResult; buildPath: string }> {
+  async compileFolder(sketchDir: string, fqbn: string, buildProperties: string[], libraryRoot: string, signal?: AbortSignal): Promise<{ result: BuildResult; buildPath: string }> {
     const buildPath = join(sketchDir, "..", "build");
-    return { result: await this.compileAt(sketchDir, buildPath, fqbn, buildProperties, { libraryRoot }), buildPath };
+    return { result: await this.compileAt(sketchDir, buildPath, fqbn, buildProperties, { libraryRoot }, signal), buildPath };
   }
 
-  private async compileAt(sketchDir: string, buildPath: string, fqbn: string | undefined, buildProperties: string[], from: BuildFrom): Promise<BuildResult> {
+  private async compileAt(sketchDir: string, buildPath: string, fqbn: string | undefined, buildProperties: string[], from: BuildFrom, signal?: AbortSignal): Promise<BuildResult> {
     const cli = this.options.cli();
     const started = this.now();
     const elapsed = () => Math.round(this.now() - started);
@@ -200,8 +216,13 @@ export class BuildService {
     const fingerprint = await sketchFingerprint(sketchDir, fqbn ?? "");
     const cached = await this.cached(buildPath, fingerprint);
     if (cached) return { ...cached, durationMs: elapsed(), cached: true };
+    if (signal?.aborted) return { ...refused(buildStopped("cancelled")), stopped: "cancelled" };
     // A first build may download the board package and libraries: allow it time.
-    const raw = await this.options.run(cli, ["compile", "--profile", PROFILE, ...(fqbn ? ["--fqbn", fqbn] : []), ...buildProperties.flatMap((p) => ["--build-property", p]), "--build-path", buildPath, "--format", "json", sketchDir], 900_000);
+    const raw = await this.options.run(cli, ["compile", "--profile", PROFILE, ...(fqbn ? ["--fqbn", fqbn] : []), ...buildProperties.flatMap((p) => ["--build-property", p]), "--build-path", buildPath, "--format", "json", sketchDir], BUILD_TIMEOUT_MS, signal);
+    if (raw.stopped) {
+      const log = [raw.stderr, raw.stdout].filter((t) => t.trim()).join("\n").trim();
+      return { ok: false, diagnostics: [], durationMs: elapsed(), message: buildStopped(raw.stopped), log, stopped: raw.stopped };
+    }
     const json = parseJson<CompileJson>(raw.stdout);
     const sections = json?.builder_result?.executable_sections_size ?? [];
     const text = sections.find((s) => s.name === "text");
@@ -236,21 +257,21 @@ export class BuildService {
    * Build for the board, then upload to it (BLD-06). The port must be one the
    * caller checked is plugged in; the serial monitor must already be closed.
    */
-  async upload(projectPath: string, port: string, board: HardwareBoard, platform: HostPlatform, onStage?: (stage: "building" | "uploading") => void): Promise<UploadOutcome> {
+  async upload(projectPath: string, port: string, board: HardwareBoard, platform: HostPlatform, onStage?: (stage: "building" | "uploading") => void, signal?: AbortSignal): Promise<UploadOutcome> {
     const started = this.now();
     const elapsed = () => Math.round(this.now() - started);
     onStage?.("building");
-    const build = await this.compile(projectPath, board.fqbn);
-    if (!build.ok) return { ok: false, stage: "build", build, log: build.log, durationMs: elapsed() };
+    const build = await this.compile(projectPath, board.fqbn, signal);
+    if (!build.ok) return { ok: false, stage: "build", build, log: build.log, durationMs: elapsed(), ...(build.stopped ? { stopped: build.stopped } : {}) };
     const cli = this.options.cli();
     if (!cli) return { ok: false, stage: "build", build, log: "", durationMs: elapsed() };
     onStage?.("uploading");
-    const result = await this.uploadFolder(join(projectPath, SKETCH_DIR), this.buildPath(projectPath, board.fqbn), port, board, platform, { projectPath });
+    const result = await this.uploadFolder(join(projectPath, SKETCH_DIR), this.buildPath(projectPath, board.fqbn), port, board, platform, { projectPath }, signal);
     return { ...result, build, durationMs: elapsed() };
   }
 
   /** Upload a built program to the port: the project's own, or the Hybrid copy's. */
-  async uploadFolder(sketchDir: string, buildPath: string, port: string, board: HardwareBoard, platform: HostPlatform, from: BuildFrom): Promise<UploadOutcome> {
+  async uploadFolder(sketchDir: string, buildPath: string, port: string, board: HardwareBoard, platform: HostPlatform, from: BuildFrom, signal?: AbortSignal): Promise<UploadOutcome> {
     const started = this.now();
     const elapsed = () => Math.round(this.now() - started);
     const empty: BuildResult = { ok: true, diagnostics: [], durationMs: 0, log: "" };
@@ -259,10 +280,13 @@ export class BuildService {
     // Checked again: the upload reads sketch.yaml too, and the folder may have changed since the build.
     const unsafe = await this.vetProfile(sketchDir, from);
     if (unsafe) return { ok: false, stage: "upload", build: { ...empty, ok: false, message: unsafe }, log: "", durationMs: elapsed(), problem: { id: "unknown", title: unsafe, steps: [] } };
-    const raw = await this.options.run(cli, ["upload", "--profile", PROFILE, "--fqbn", board.fqbn, "-p", port, "--input-dir", buildPath, "--format", "json", sketchDir], 180_000);
+    if (signal?.aborted) return { ok: false, stage: "upload", build: empty, problem: UPLOAD_STOPPED, log: "", durationMs: elapsed(), stopped: "cancelled" };
+    // A working upload takes seconds; one that runs on is almost always the wrong port (BLD-06).
+    const raw = await this.options.run(cli, ["upload", "--profile", PROFILE, "--fqbn", board.fqbn, "-p", port, "--input-dir", buildPath, "--format", "json", sketchDir], uploadTimeoutMs(board.id), signal);
     // Success: { stdout, stderr }. Failure: { error, output: { stdout, stderr } }.
     const json = parseJson<{ stdout?: string; stderr?: string; error?: string; output?: { stdout?: string; stderr?: string } }>(raw.stdout);
     const log = [json?.stdout, json?.stderr, json?.output?.stdout, json?.output?.stderr, json?.error, raw.stderr].filter((s) => s?.trim()).join("\n").trim() || raw.stdout.trim();
+    if (raw.stopped) return { ok: false, stage: "upload", build: empty, problem: raw.stopped === "cancelled" ? UPLOAD_STOPPED : uploadTimedOut(board.id, port), log, durationMs: elapsed(), stopped: raw.stopped };
     if (raw.code === 0) return { ok: true, stage: "upload", build: empty, log, durationMs: elapsed() };
     return { ok: false, stage: "upload", build: empty, problem: uploadProblem(log, board.id, platform), log, durationMs: elapsed() };
   }

@@ -174,7 +174,7 @@ export function MenuList({ items, onClose, at, labelledBy, className, autoFocus 
 }
 
 /** A button that opens a menu below it. */
-export function Menu({ label, items, children, align = "start", className, buttonClassName, title }: { label: string; items: MenuEntry[]; children: ReactNode; align?: "start" | "end"; className?: string; buttonClassName?: string; title?: string }) {
+export function Menu({ label, items, children, align = "start", className, buttonClassName, title, disabled = false }: { label: string; items: MenuEntry[]; children: ReactNode; align?: "start" | "end"; className?: string; buttonClassName?: string; title?: string; disabled?: boolean }) {
   const [open, setOpen] = useState<{ x: number; y: number } | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const id = `menu-${useId().replace(/:/g, "")}`;
@@ -210,6 +210,7 @@ export function Menu({ label, items, children, align = "start", className, butto
         aria-expanded={!!open}
         aria-label={title ? undefined : label}
         title={title}
+        disabled={disabled}
         onClick={() => (open ? setOpen(null) : show())}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown") {

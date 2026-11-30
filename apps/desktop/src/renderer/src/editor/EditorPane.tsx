@@ -8,7 +8,7 @@ import { cn } from "@kiungo/ui/cn";
 import { Menu } from "@kiungo/ui/menu";
 import { invoke, shortcut } from "../ipc";
 import { BoardHelp } from "../hardware/BoardHelp";
-import { suggestTarget, UploadPicker, type UploadTarget } from "../hardware/UploadPicker";
+import { resolveTarget, UploadPicker, type UploadTarget } from "../hardware/UploadPicker";
 import { useBoards } from "../hardware/useBoards";
 import { BuildPanel, type BuildState, type BuildTab, type UploadState } from "./BuildPanel";
 import { languageFor, monaco } from "./monaco";
@@ -143,15 +143,16 @@ export function EditorPane({ projectPath, board, boardPart, bridge, running, onR
     [projectPath],
   );
 
-  // Plugged in and nothing chosen (or the chosen one is gone): suggest the first board.
+  // As boards come and go: keep the chosen board (and find it on a new port), or suggest one
+  // USB says is this project's board. An unknown port is never chosen for you (HW-01).
+  const uploadBusy = upload.status === "building" || upload.status === "uploading";
   useEffect(() => {
-    const list = boards?.boards ?? [];
-    if (!list.length) return;
-    if (target && list.some((b) => b.port === target.port)) return;
-    const first = list.find((b) => suggestTarget(b, targets)) ?? list[0];
-    const suggested = suggestTarget(first, targets);
-    if (suggested) setTarget({ port: first.port, board: suggested });
-  }, [boards, target, targets]);
+    if (!boards || uploadBusy) return;
+    const next = resolveTarget(target, boards.boards, targets);
+    if (next === target || !next) return;
+    if (target) chooseTarget(next);
+    else setTarget(next);
+  }, [boards, target, targets, uploadBusy, chooseTarget]);
 
   const report = useCallback((name: string, s: SaveState) => setStatus((all) => (all[name]?.state === s.state && all[name]?.message === s.message ? all : { ...all, [name]: s })), []);
   const save = useCallback((file: OpenFile) => writeFile(projectPath, file, report), [projectPath, report]);
@@ -253,13 +254,13 @@ export function EditorPane({ projectPath, board, boardPart, bridge, running, onR
   const runUpload = useCallback(
     async (as?: HardwareBoardId) => {
       if (!target || upload.status === "building" || upload.status === "uploading") return;
-      const chosen = { port: target.port, board: as ?? target.board };
+      const chosen: UploadTarget = { ...target, board: as ?? target.board };
       if (as) chooseTarget(chosen);
       if (!boards?.boards.some((b) => b.port === chosen.port)) {
         setHelpOpen(true);
         return;
       }
-      setUpload({ status: "building", result: null, target: chosen });
+      setUpload({ status: "building", result: null, target: chosen, startedAt: Date.now() });
       setPanel({ open: true, tab: "problems" });
       const stop = window.kiungo.on("upload:stage", ({ projectPath: p, stage }) => {
         if (p === projectPath && stage === "uploading") setUpload((u) => ({ ...u, status: "uploading" }));
@@ -281,6 +282,12 @@ export function EditorPane({ projectPath, board, boardPart, bridge, running, onR
   useEffect(() => {
     uploadRef.current = () => void runUpload();
   }, [runUpload]);
+  /** Stop: the lab's run, and any build or upload, ending the program that holds the board's port. */
+  const working = uploadBusy || build.status === "building";
+  const stopAll = useCallback(() => {
+    if (working) void invoke("build:stop", projectPath).catch(() => false);
+    if (running) onStop();
+  }, [working, running, onStop, projectPath]);
   // The lab's Run uses the board picked here for a run on a real board.
   const targetRef = useRef<UploadTarget | null>(null);
   useEffect(() => {
@@ -525,8 +532,8 @@ export function EditorPane({ projectPath, board, boardPart, bridge, running, onR
           {upload.status === "building" || upload.status === "uploading" ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Upload className="size-3.5" aria-hidden />}
           <span className="hidden @[680px]:inline">Upload</span>
         </button>
-        <UploadPicker boards={boards} targets={targets} value={target} onChange={chooseTarget} onHelp={() => setHelpOpen(true)} />
-        <button type="button" onClick={onStop} disabled={!running} aria-label="Stop" title="Stop" className="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-[12.5px] font-medium text-foreground hover:bg-muted-bg disabled:opacity-40" data-testid="editor-stop">
+        <UploadPicker boards={boards} targets={targets} value={target} onChange={chooseTarget} onHelp={() => setHelpOpen(true)} busy={uploadBusy} />
+        <button type="button" onClick={stopAll} disabled={!running && !working} aria-label="Stop" title={uploadBusy ? "Stop the upload" : build.status === "building" ? "Stop the build" : "Stop"} className="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-[12.5px] font-medium text-foreground hover:bg-muted-bg disabled:opacity-40" data-testid="editor-stop">
           <Square className="size-3.5" aria-hidden />
           <span className="hidden @[680px]:inline">Stop</span>
         </button>
@@ -642,6 +649,7 @@ export function EditorPane({ projectPath, board, boardPart, bridge, running, onR
             onLibrariesChanged={() => void runBuild()}
             upload={upload}
             onRetryUpload={(as) => void runUpload(as)}
+            onStop={stopAll}
             serialPort={target && plugged ? target.port : null}
             boards={boards?.boards ?? []}
           />

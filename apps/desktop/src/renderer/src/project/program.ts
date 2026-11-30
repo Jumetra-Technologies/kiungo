@@ -59,9 +59,23 @@ export function programDriver(projectPath: string, projectBoard: string, editor:
   let run = 0;
   /** A run on a real board: its link, and how the lab's sensor values reach it. */
   let real: { bindings: HybridBindings; unlisten: () => void; timer: number | null } | null = null;
+  /** A build or upload of this run is still going in the app: Stop ends it too, and frees the port. */
+  let working = false;
+  const work = async <T>(job: Promise<T>): Promise<T> => {
+    working = true;
+    try {
+      return await job;
+    } finally {
+      working = false;
+    }
+  };
 
   const stop = () => {
     run++;
+    if (working) {
+      working = false;
+      void invoke("build:stop", projectPath).catch(() => undefined);
+    }
     world?.onState(null, null);
     if (real) {
       real.unlisten();
@@ -128,7 +142,7 @@ export function programDriver(projectPath: string, projectBoard: string, editor:
     };
     const offLink = window.kiungo.on("hybrid:link", handle);
     real = { bindings, unlisten: () => (offStage(), offLink()), timer: null };
-    const result = await invoke("hybrid:start", projectPath, target.port, target.board, bindings.plan).catch(() => null);
+    const result = await work(invoke("hybrid:start", projectPath, target.port, target.board, bindings.plan)).catch(() => null);
     offStage();
     if (mine !== run) return { ok: false, message: "Stopped." };
     if (result) editor()?.showUpload(result, target);
@@ -165,7 +179,7 @@ export function programDriver(projectPath: string, projectBoard: string, editor:
       const mine = ++run;
       on.stage("building");
       await editor()?.flush();
-      const build = await invoke("build:compile", projectPath).catch(() => null);
+      const build = await work(invoke("build:compile", projectPath)).catch(() => null);
       if (mine !== run) return { ok: false, message: "Stopped." };
       if (!build) return { ok: false, message: "The build didn't run. Try again." };
       editor()?.showBuild(build);

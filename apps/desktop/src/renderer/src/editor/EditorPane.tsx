@@ -12,6 +12,7 @@ import { resolveTarget, UploadPicker, type UploadTarget } from "../hardware/Uplo
 import { useBoards } from "../hardware/useBoards";
 import { BuildPanel, type BuildState, type BuildTab, type UploadState } from "./BuildPanel";
 import { languageFor, monaco } from "./monaco";
+import { attachSmartEditing, registerArduinoLanguage, TYPING_OPTIONS } from "./smart-editing";
 
 const MARKERS = "kiungo-build";
 /** After this long a build says the first one downloads the board package and libraries. */
@@ -367,7 +368,9 @@ export function EditorPane({ projectPath, board, boardPart, bridge, running, onR
   useEffect(() => {
     if (!host.current) return;
     const dark = () => document.documentElement.dataset.theme === "dark";
+    registerArduinoLanguage();
     const instance = monaco.editor.create(host.current, {
+      ...TYPING_OPTIONS,
       model: null,
       theme: dark() ? "kiungo-dark" : "kiungo-light",
       automaticLayout: true,
@@ -382,6 +385,7 @@ export function EditorPane({ projectPath, board, boardPart, bridge, running, onR
       fixedOverflowWidgets: true,
     });
     editor.current = instance;
+    const smart = attachSmartEditing(instance);
     // The editor follows the app's light or dark mode.
     const observer = new MutationObserver(() => monaco.editor.setTheme(dark() ? "kiungo-dark" : "kiungo-light"));
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
@@ -394,6 +398,7 @@ export function EditorPane({ projectPath, board, boardPart, bridge, running, onR
     return () => {
       observer.disconnect();
       blur.dispose();
+      smart.dispose();
       for (const file of opened.values()) {
         if (file.timer) clearTimeout(file.timer);
         // Last words: send anything unsaved before the models go.

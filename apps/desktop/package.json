@@ -1,7 +1,7 @@
 {
   "name": "@kiungo/desktop",
   "productName": "Kiungo",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "description": "Kiungo 2: the desktop app for building, coding and running robotics projects.",
   "author": "Kiungo Labs Technologies",

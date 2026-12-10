@@ -4,6 +4,17 @@ Changes to the Kiungo desktop app. Versions are the app's (`apps/desktop/package
 
 Versions up to 0.13.3 were released from `jumetra-frontend`; their notes are in its CHANGELOG.
 
+## [0.17.0] - 2026-12-10
+
+Each project on the Projects page shows a small picture of its own design.
+
+### Changed
+- **Project cards show the design inside.** Each card on the Projects page, and each recent project on the Dashboard, is drawn from the project's circuit as it looks in the lab's 2D view: the board, every part with its pins, and the wires in their colors (power, ground, signals). It is drawn again whenever the projects are listed, so it follows each save. A project with no parts says "No parts yet".
+  - Before, a card showed plain boxes for the board and parts and straight lines for the wires.
+
+### Fixed
+- Project cards on the Projects page could be different heights, so the "…" menu of a shorter card stood below it.
+
 ## [0.16.0] - 2026-11-30
 
 Stop for builds and uploads, a time limit on uploads, and Upload to keeps the board you chose. The same change as jumetra-frontend 1.56.0 (desktop 0.13.20), carried over to this repository.
@@ -50,6 +61,7 @@ Kiungo's desktop app now lives in its own repository, `Jumetra-Technologies/kiun
 - **Updates come from the new repository.** Copies up to 0.13 are offered this version through the old update feed, then follow the new one.
 - **The sidebar starts with your modules.** The Current workspace dropdown (Everything, Research Focus, Engineering Focus and the rest) is gone, with the footer label, the dashboard's Current focus tile and the Workspace focus buttons in Settings. Roles still decide which modules show.
 
+[0.17.0]: https://github.com/Jumetra-Technologies/kiungo/releases/tag/desktop-v0.17.0
 [0.16.0]: https://github.com/Jumetra-Technologies/kiungo/releases/tag/desktop-v0.16.0
 [0.15.0]: https://github.com/Jumetra-Technologies/kiungo/releases/tag/desktop-v0.15.0
 [0.14.0]: https://github.com/Jumetra-Technologies/kiungo/releases/tag/desktop-v0.14.0

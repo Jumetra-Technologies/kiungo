@@ -2,7 +2,7 @@ import { Book, Cpu, FlaskConical, Plus, Sparkles, Users } from "lucide-react";
 import type { AuthState, RecentProject, Role } from "@kiungo/api";
 import { Button } from "@kiungo/ui/button";
 import { openedAgo } from "../ipc";
-import { CircuitThumbnail } from "../home/CircuitThumbnail";
+import { DesignThumbnail } from "../home/DesignThumbnail";
 import { FocusPanel, Metric } from "../shell/widgets";
 import type { View } from "../shell/types";
 
@@ -62,7 +62,7 @@ export function Dashboard({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               {projects.map((project) => (
                 <button key={project.path} type="button" onClick={() => onOpenRecent(project)} className="flex flex-col overflow-hidden rounded-[14px] border border-border bg-surface text-left transition-colors hover:border-primary/60">
-                  <CircuitThumbnail thumbnail={project.thumbnail} className="aspect-[16/10] w-full border-b border-border" />
+                  <DesignThumbnail thumbnail={project.thumbnail} className="aspect-[16/10] w-full border-b border-border" />
                   <span className="block px-3.5 pb-3 pt-2.5">
                     <span className="block truncate text-[13px] font-semibold text-foreground">{project.name}</span>
                     <span className="block truncate text-[11px] text-muted">

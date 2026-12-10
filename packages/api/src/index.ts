@@ -9,7 +9,7 @@
  */
 
 import type { LabNode, LabSession, LabWire } from "@kiungo/core/lab/types";
-import type { CircuitThumbnail, ProjectMeta } from "@kiungo/core/project";
+import type { DesignPreview, ProjectMeta } from "@kiungo/core/project";
 import type { Diagnostic, ProfileLibrary } from "@kiungo/core/build";
 import type { HardwareBoardId } from "@kiungo/core/hardware/boards";
 import type { UploadProblem } from "@kiungo/core/hardware/upload";
@@ -77,7 +77,8 @@ export interface RecentProject {
   boardName: string | null;
   /** When it was last opened in Kiungo (ISO). */
   openedAt: string;
-  thumbnail: CircuitThumbnail | null;
+  /** The saved design laid out for the project's card; null when the circuit can't be read. */
+  thumbnail: DesignPreview | null;
   missing: boolean;
 }
 

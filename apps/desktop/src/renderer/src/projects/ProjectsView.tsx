@@ -4,7 +4,7 @@ import type { RecentProject, RemoteProject } from "@kiungo/api";
 import { STARTERS } from "@kiungo/core/project";
 import { Button } from "@kiungo/ui/button";
 import { Menu } from "@kiungo/ui/menu";
-import { CircuitThumbnail } from "../home/CircuitThumbnail";
+import { DesignThumbnail } from "../home/DesignThumbnail";
 import { openedAgo } from "../ipc";
 import { PageTitle } from "../shell/widgets";
 
@@ -105,11 +105,11 @@ function ProjectCard({ project, onOpen, onReveal, onForget }: { project: RecentP
         type="button"
         onClick={onOpen}
         disabled={project.missing}
-        className="flex w-full flex-col overflow-hidden rounded-[16px] border border-border bg-surface text-left transition-colors hover:border-primary/60 disabled:cursor-default disabled:hover:border-border"
+        className="flex h-full w-full flex-col overflow-hidden rounded-[16px] border border-border bg-surface text-left transition-colors hover:border-primary/60 disabled:cursor-default disabled:hover:border-border"
         title={project.path}
         data-testid="project-card"
       >
-        <CircuitThumbnail thumbnail={project.thumbnail} className="aspect-[16/10] w-full border-b border-border" />
+        <DesignThumbnail thumbnail={project.thumbnail} className="aspect-[16/10] w-full border-b border-border" />
         <span className="block px-4 pb-3.5 pt-3">
           <span className="block truncate pr-7 text-[14.5px] font-semibold text-foreground">{project.missing ? folder : project.name}</span>
           {project.missing ? (

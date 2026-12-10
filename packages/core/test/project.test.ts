@@ -4,7 +4,7 @@ import { analyze } from "../src/lab/circuit";
 import {
   arduinoPinName,
   buildStarter,
-  circuitThumbnail,
+  designPreview,
   folderNameFor,
   parseCircuit,
   parseHistory,
@@ -114,21 +114,52 @@ describe("the project files (PRJ-01, DSK-12)", () => {
   });
 });
 
-describe("the Home thumbnail (DSK-10)", () => {
-  it("draws each part where it sits and each joined pair of parts once", () => {
+describe("the projects page preview (DSK-10)", () => {
+  it("lays out every part where it sits, as the lab's 2D view draws it, with each wire's path and color", () => {
     const { session } = buildStarter({ name: "Alarm", board: "arduino-uno", starter: "motion-alarm" });
-    const thumb = circuitThumbnail(session.nodes, session.wires);
-    expect(thumb.boxes.map((b) => b.kind)).toEqual(["board", "sensor", "output"]);
-    expect(thumb.lines).toHaveLength(2);
-    for (const b of thumb.boxes) {
-      expect(b.x).toBeGreaterThanOrEqual(0);
-      expect(b.y).toBeGreaterThanOrEqual(0);
-      expect(b.x + b.w).toBeLessThanOrEqual(thumb.width);
-      expect(b.y + b.h).toBeLessThanOrEqual(thumb.height);
+    const preview = designPreview(session.nodes, session.wires);
+    expect(preview.parts.map((p) => p.partId).sort()).toEqual([...session.nodes.map((n) => n.partId)].sort());
+    expect(preview.wires).toHaveLength(session.wires.length);
+    // The Uno is drawn as itself; the sensor and buzzer as cards with pin rails.
+    expect(preview.parts.find((p) => p.partId === "arduino-uno")?.bare).toBe(true);
+    for (const p of preview.parts.filter((x) => !x.bare)) expect(p.pins.length).toBeGreaterThan(0);
+    for (const p of preview.parts) {
+      expect(p.x).toBeGreaterThanOrEqual(0);
+      expect(p.y).toBeGreaterThanOrEqual(0);
+      expect(p.x + p.w).toBeLessThanOrEqual(preview.width);
+      expect(p.y + p.h).toBeLessThanOrEqual(preview.height);
     }
+    // Paths are in the preview's own units: they start inside it.
+    for (const w of preview.wires) {
+      const [x, y] = w.d.slice(1).split(/[ ,C]+/).map(Number);
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x).toBeLessThanOrEqual(preview.width);
+      expect(y).toBeGreaterThanOrEqual(0);
+      expect(y).toBeLessThanOrEqual(preview.height);
+    }
+    // Power and ground wires take their own colors.
+    expect(preview.wires.some((w) => w.tone === "power")).toBe(true);
+    expect(preview.wires.some((w) => w.tone === "ground")).toBe(true);
   });
 
-  it("an empty circuit gives an empty drawing", () => {
-    expect(circuitThumbnail([], [])).toEqual({ width: 160, height: 100, boxes: [], lines: [] });
+  it("draws parts higher on the canvas over parts below them, as the lab does", () => {
+    const { session } = buildStarter({ name: "Alarm", board: "arduino-uno", starter: "motion-alarm" });
+    const preview = designPreview(session.nodes, session.wires);
+    const ys = preview.parts.map((p) => p.y);
+    expect([...ys].sort((a, b) => b - a)).toEqual(ys);
+  });
+
+  it("leaves out wires to parts that aren't there", () => {
+    const { session } = buildStarter({ name: "Blink", board: "arduino-uno", starter: "blink" });
+    const gone = session.nodes[session.nodes.length - 1].id;
+    const preview = designPreview(
+      session.nodes.filter((n) => n.id !== gone),
+      session.wires,
+    );
+    expect(preview.wires).toHaveLength(session.wires.filter((w) => w.from.node !== gone && w.to.node !== gone).length);
+  });
+
+  it("an empty circuit gives an empty preview", () => {
+    expect(designPreview([], [])).toEqual({ width: 160, height: 100, parts: [], wires: [] });
   });
 });

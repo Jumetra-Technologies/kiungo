@@ -82,7 +82,8 @@ describe("Home's recent projects (DSK-10)", () => {
     let recent = await svc.recent();
     expect(recent.map((r) => r.name)).toEqual(["Second", "First"]);
     expect(recent[0]).toMatchObject({ path: b.path, boardName: "Arduino Mega 2560", missing: false });
-    expect(recent[0].thumbnail?.boxes).toHaveLength(3);
+    expect(recent[0].thumbnail?.parts).toHaveLength(3);
+    expect(recent[0].thumbnail?.wires.length).toBeGreaterThan(0);
 
     // Reopening moves it to the top.
     await svc.close(a.path);

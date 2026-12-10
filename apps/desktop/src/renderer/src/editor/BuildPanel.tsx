@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Loader2, Package, Plus, Search, Trash2, Wand2, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Loader2, Package, Plus, Search, Square, Trash2, Wand2, X } from "lucide-react";
 import type { BuildResult, LibraryInfo, UploadResult } from "@kiungo/api";
 import { hardwareBoard, type HardwareBoardId } from "@kiungo/core/hardware/boards";
 import type { DetectedBoard } from "@kiungo/core/hardware/usb";
@@ -14,6 +14,19 @@ export interface UploadState {
   status: "idle" | "building" | "uploading" | "done";
   result: UploadResult | null;
   target: { port: string; board: HardwareBoardId } | null;
+  /** When the build or upload started (Date.now()), so a long one shows how long it has run. */
+  startedAt?: number;
+}
+
+/** Whole seconds since `since`, ticking while it's set. */
+function useElapsed(since: number | undefined): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (since === undefined) return;
+    const tick = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(tick);
+  }, [since]);
+  return since === undefined ? 0 : Math.max(0, Math.floor((now - since) / 1000));
 }
 
 export interface BuildState {
@@ -43,25 +56,44 @@ interface BuildPanelProps {
   upload: UploadState;
   /** Upload again, as another board (the Nano's old bootloader). */
   onRetryUpload: (as?: HardwareBoardId) => void;
+  /** Stop the build or upload that's running, and free the board's port. */
+  onStop: () => void;
   /** The chosen board's port, if it's plugged in: where the serial monitor connects. */
   serialPort: string | null;
   boards: DetectedBoard[];
 }
 
 /** How the last upload went (BLD-06): done, or what to try. */
-function UploadCard({ upload, onRetry }: { upload: UploadState; onRetry: (as?: HardwareBoardId) => void }) {
+function UploadCard({ upload, onRetry, onStop }: { upload: UploadState; onRetry: (as?: HardwareBoardId) => void; onStop: () => void }) {
   const target = upload.target;
   const name = target ? (hardwareBoard(target.board)?.name ?? target.board) : "";
-  if (upload.status === "building" || upload.status === "uploading") {
+  const busy = upload.status === "building" || upload.status === "uploading";
+  const seconds = useElapsed(busy ? upload.startedAt : undefined);
+  if (busy) {
     return (
-      <p className="flex items-center gap-2 border-b border-border px-3 py-2 text-[12.5px] text-foreground" aria-live="polite" data-testid="upload-status">
-        <Loader2 className="size-3.5 animate-spin text-primary" aria-hidden />
-        {upload.status === "building" ? `Building for the ${name}…` : `Uploading to the ${name} on ${target?.port}…`}
-      </p>
+      <div className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-[12.5px] text-foreground" data-testid="upload-status">
+        <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" aria-hidden />
+        <span className="min-w-0 flex-1" aria-live="polite">
+          {upload.status === "building" ? `Building for the ${name}…` : `Uploading to the ${name} on ${target?.port}…`}
+          {seconds >= 5 ? <span className="text-muted"> {seconds} s</span> : null}
+        </span>
+        <button type="button" onClick={onStop} className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] border border-border px-2.5 text-[12px] font-medium hover:bg-muted-bg" data-testid="upload-stop">
+          <Square className="size-3" aria-hidden />
+          Stop
+        </button>
+      </div>
     );
   }
   const result = upload.result;
   if (!result || result.stage === "build") return null;
+  if (result.stopped === "cancelled") {
+    return (
+      <p className="flex items-center gap-2 border-b border-border px-3 py-2 text-[12.5px] text-muted" aria-live="polite" data-testid="upload-status">
+        <Square className="size-3.5" aria-hidden />
+        Upload stopped. The port is free, so you can upload again.
+      </p>
+    );
+  }
   if (result.ok) {
     return (
       <p className="flex items-center gap-2 border-b border-border px-3 py-2 text-[12.5px] text-foreground" aria-live="polite" data-testid="upload-status">
@@ -399,7 +431,7 @@ function LibrariesTab({ projectPath, onChanged }: { projectPath: string; onChang
 }
 
 /** Under the code: the last build's problems, the sketch's libraries and the build log (EDT-05, BLD-02, BLD-04). */
-export function BuildPanel({ projectPath, board, state, tab, onTab, onClose, onReveal, sourceOf, onApplyFix, onLibrariesChanged, upload, onRetryUpload, serialPort, boards }: BuildPanelProps) {
+export function BuildPanel({ projectPath, board, state, tab, onTab, onClose, onReveal, sourceOf, onApplyFix, onLibrariesChanged, upload, onRetryUpload, onStop, serialPort, boards }: BuildPanelProps) {
   const [adding, setAdding] = useState<string | null>(null);
   const [addMessage, setAddMessage] = useState<string | null>(null);
   const result = state.result;
@@ -445,7 +477,9 @@ export function BuildPanel({ projectPath, board, state, tab, onTab, onClose, onR
               {state.slow ? "Building. The first build downloads the board package and libraries" : "Building"}
             </>
           ) : result ? (
-            result.ok ? (
+            result.stopped === "cancelled" ? (
+              "Build stopped"
+            ) : result.ok ? (
               `Built in ${(result.durationMs / 1000).toFixed(1)} s`
             ) : errors ? (
               `${errors} ${errors === 1 ? "problem stops" : "problems stop"} the build`
@@ -473,8 +507,13 @@ export function BuildPanel({ projectPath, board, state, tab, onTab, onClose, onR
 
       {tab === "problems" ? (
         <div className="min-h-0 flex-1 overflow-y-auto" role="tabpanel" aria-label="Problems">
-          <UploadCard upload={upload} onRetry={onRetryUpload} />
-          {result?.message ? (
+          <UploadCard upload={upload} onRetry={onRetryUpload} onStop={onStop} />
+          {result?.message && result.stopped === "cancelled" ? (
+            <p className="flex items-start gap-2 border-b border-border px-3 py-2 text-[12.5px] text-muted" aria-live="polite" data-testid="build-message">
+              <Square className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+              {result.message}
+            </p>
+          ) : result?.message ? (
             <p role="alert" className="flex items-start gap-2 border-b border-border px-3 py-2 text-[12.5px] text-danger" data-testid="build-message">
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
               {result.message}

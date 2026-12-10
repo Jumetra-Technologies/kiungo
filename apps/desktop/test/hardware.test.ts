@@ -261,6 +261,53 @@ describe("uploading (BLD-06)", () => {
     expect(result.log).toContain("not in sync");
   });
 
+  it("an upload that runs too long is stopped, with what to check", async () => {
+    const { builds } = service((args) => (args[0] === "compile" ? compiled : { code: 1, stdout: "", stderr: "", stopped: "timeout" }));
+    const result = await builds.upload(project, "COM3", hardwareBoard("uno")!, "win32");
+    expect(result).toMatchObject({ ok: false, stage: "upload", stopped: "timeout", problem: { id: "timed-out" } });
+    expect(result.problem?.title).toContain("COM3");
+    expect(result.problem?.steps.join(" ")).toMatch(/cable/);
+  });
+
+  it("Stop ends the upload and says so plainly", async () => {
+    const { builds } = service((args) => (args[0] === "compile" ? compiled : { code: 1, stdout: "", stderr: "", stopped: "cancelled" }));
+    const result = await builds.upload(project, "COM5", hardwareBoard("uno")!, "win32");
+    expect(result).toMatchObject({ ok: false, stage: "upload", stopped: "cancelled", problem: { id: "stopped" } });
+  });
+
+  it("Stop during the build ends it before anything is uploaded", async () => {
+    const { builds, calls } = service(() => ({ code: 1, stdout: "", stderr: "", stopped: "cancelled" }));
+    const result = await builds.upload(project, "COM5", hardwareBoard("uno")!, "win32");
+    expect(result).toMatchObject({ ok: false, stage: "build", stopped: "cancelled", build: { stopped: "cancelled", message: "Build stopped." } });
+    expect(calls.map((c) => c[0])).toEqual(["compile"]);
+  });
+
+  it("an upload stopped before it starts never runs Arduino CLI", async () => {
+    const { builds, calls } = service(() => compiled);
+    const stop = new AbortController();
+    stop.abort();
+    const result = await builds.upload(project, "COM5", hardwareBoard("uno")!, "win32", undefined, stop.signal);
+    expect(result).toMatchObject({ ok: false, stopped: "cancelled" });
+    expect(calls).toEqual([]);
+  });
+
+  it("gives the uploader a time limit and the Stop signal", async () => {
+    const seen: Array<{ timeout?: number; signal?: AbortSignal }> = [];
+    const stop = new AbortController();
+    const builds = new BuildService({
+      cli: () => CLI,
+      buildsDir: join(root, "builds"),
+      run: async (_c, args, timeout, signal) => {
+        seen.push({ timeout, signal });
+        if (args[0] === "compile") writeFileSync(join(args[args.indexOf("--build-path") + 1], "sketch.ino.hex"), ":00000001FF\n");
+        return args[0] === "compile" ? compiled : { code: 0, stdout: "{}", stderr: "" };
+      },
+    });
+    await builds.upload(project, "COM5", hardwareBoard("uno")!, "win32", undefined, stop.signal);
+    expect(seen.map((s) => s.signal)).toEqual([stop.signal, stop.signal]);
+    expect(seen[1].timeout).toBe(60_000);
+  });
+
   it("a failed build stops before uploading", async () => {
     const { builds, calls } = service(() => ({ code: 1, stdout: JSON.stringify({ success: false, compiler_err: `${join(project, "sketch", "sketch.ino")}:1:1: error: expected ';' before '}' token` }), stderr: "" }));
     const result = await builds.upload(project, "/dev/ttyACM0", hardwareBoard("uno")!, "linux");

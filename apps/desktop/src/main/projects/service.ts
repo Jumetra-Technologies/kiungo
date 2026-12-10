@@ -17,7 +17,7 @@ import type { ImportKind } from "@kiungo/core/project";
 import {
   buildStarter,
   CIRCUIT_FILE,
-  circuitThumbnail,
+  designPreview,
   folderNameFor,
   HISTORY_FILE,
   parseCircuit,
@@ -206,7 +206,7 @@ export class ProjectService {
           let thumbnail: RecentProject["thumbnail"] = null;
           try {
             const { session } = parseCircuit(await readFile(join(entry.path, CIRCUIT_FILE), "utf8"));
-            thumbnail = circuitThumbnail(session.nodes, session.wires);
+            thumbnail = designPreview(session.nodes, session.wires);
           } catch {
             /* no picture: still openable */
           }

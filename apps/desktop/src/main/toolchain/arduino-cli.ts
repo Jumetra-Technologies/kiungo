@@ -4,10 +4,10 @@
  * Arduino CLI is GPL-3.0, so it ships as its own program next to the app and
  * is only ever started as a separate process (Phase Two flag 11).
  */
-import { execFile } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { CompileResult, InstallResult, ToolchainStatus } from "@kiungo/api";
+import type { CompileResult, InstallResult, StoppedBy, ToolchainStatus } from "@kiungo/api";
 
 export interface CliLocation {
   /** The arduino-cli executable. */
@@ -70,19 +70,100 @@ export interface RunResult {
   code: number;
   stdout: string;
   stderr: string;
+  /** Kiungo ended the run: the signal was aborted (Stop), or it ran past its time. */
+  stopped?: StoppedBy;
 }
 
-export function runCli(cli: CliLocation, args: string[], timeoutMs = 120_000): Promise<RunResult> {
+/** Output kept from one run; anything past it is dropped (Arduino CLI never gets near it). */
+const MAX_OUTPUT = 32 * 1024 * 1024;
+
+/**
+ * End a process and everything it started. Arduino CLI runs avrdude or
+ * esptool as its own child, and that child holds the board's port: killing
+ * Arduino CLI alone would leave the port busy until the uploader gave up.
+ */
+export function killTree(child: ChildProcess, platform: NodeJS.Platform = process.platform, run: typeof spawn = spawn): void {
+  const pid = child.pid;
+  if (pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  if (platform === "win32") {
+    const taskkill = run("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+    taskkill.on("error", () => child.kill());
+    return;
+  }
+  // On macOS and Linux the run is its own process group (spawned detached): signal the group.
+  const signal = (name: NodeJS.Signals) => {
+    try {
+      process.kill(-pid, name);
+    } catch {
+      child.kill(name);
+    }
+  };
+  signal("SIGTERM");
+  const hard = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) signal("SIGKILL");
+  }, 2000);
+  hard.unref?.();
+}
+
+/**
+ * Run Arduino CLI and collect what it prints. It's ended, with what it
+ * started, when it runs past `timeoutMs` or `signal` is aborted; the answer
+ * then says which in `stopped`.
+ */
+export function runCli(cli: CliLocation, args: string[], timeoutMs = 120_000, signal?: AbortSignal): Promise<RunResult> {
   return new Promise((resolve) => {
-    execFile(
-      cli.binary,
-      ["--config-file", cli.configFile, "--no-color", ...args],
-      { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true },
-      (error, stdout, stderr) => {
-        const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
-        resolve({ code, stdout: String(stdout), stderr: String(stderr) });
-      },
-    );
+    if (signal?.aborted) return resolve({ code: 1, stdout: "", stderr: "", stopped: "cancelled" });
+    let child: ChildProcess;
+    try {
+      child = spawn(cli.binary, ["--config-file", cli.configFile, "--no-color", ...args], {
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+        // Its own process group, so Stop can end the uploader it starts too (killTree).
+        detached: process.platform !== "win32",
+      });
+    } catch (e) {
+      return resolve({ code: 1, stdout: "", stderr: (e as Error).message });
+    }
+    let stdout = "";
+    let stderr = "";
+    let size = 0;
+    let stopped: StoppedBy | undefined;
+    let done = false;
+    const keep = (text: string, add: (t: string) => void) => {
+      if (size >= MAX_OUTPUT) return;
+      size += text.length;
+      add(text);
+    };
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (t: string) => keep(t, (x) => (stdout += x)));
+    child.stderr?.on("data", (t: string) => keep(t, (x) => (stderr += x)));
+
+    const stop = (why: StoppedBy) => {
+      if (done || stopped) return;
+      stopped = why;
+      killTree(child);
+    };
+    const timer = setTimeout(() => stop("timeout"), timeoutMs);
+    const onAbort = () => stop("cancelled");
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    let lateClose: ReturnType<typeof setTimeout> | null = null;
+    const finish = (code: number | null, error?: string) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (lateClose) clearTimeout(lateClose);
+      signal?.removeEventListener("abort", onAbort);
+      if (error) stderr += `${stderr ? "\n" : ""}${error}`;
+      resolve({ code: stopped ? code || 1 : (code ?? 1), stdout, stderr, ...(stopped ? { stopped } : {}) });
+    };
+    child.on("error", (e) => finish(1, e.message));
+    child.on("close", (code) => finish(code));
+    // Its output pipes can outlive it (a grandchild still holding them): don't wait for them for long.
+    child.on("exit", (code) => {
+      lateClose = setTimeout(() => finish(code), 2000);
+    });
   });
 }
 

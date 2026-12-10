@@ -7,9 +7,15 @@ export function useBoards(): BoardsState | null {
   const [state, setState] = useState<BoardsState | null>(null);
   useEffect(() => {
     let live = true;
-    const stop = window.kiungo.on("boards:changed", (boards) => live && setState((s) => ({ boards, message: s?.message ?? null })));
+    // A change can arrive before the first list answers: the list mustn't bring back a board that's gone.
+    let changed = false;
+    const stop = window.kiungo.on("boards:changed", (boards) => {
+      if (!live) return;
+      changed = true;
+      setState((s) => ({ boards, message: s?.message ?? null }));
+    });
     void invoke("boards:list")
-      .then((s) => live && setState(s))
+      .then((s) => live && setState(changed ? (now) => ({ boards: now?.boards ?? s.boards, message: s.message }) : s))
       .catch(() => live && setState({ boards: [], message: "Kiungo couldn't look for boards." }));
     return () => {
       live = false;

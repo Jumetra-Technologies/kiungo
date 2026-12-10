@@ -11,7 +11,7 @@ import type { HardwareBoardId } from "./boards";
 export type HostPlatform = "win32" | "linux" | "darwin";
 
 export interface UploadProblem {
-  id: "permission" | "port-busy" | "port-missing" | "no-sync" | "esp-no-boot-mode" | "esp-wrong-chip" | "verify-failed" | "too-big" | "unknown";
+  id: "permission" | "port-busy" | "port-missing" | "no-sync" | "esp-no-boot-mode" | "esp-wrong-chip" | "verify-failed" | "too-big" | "timed-out" | "stopped" | "unknown";
   title: string;
   steps: string[];
   /** Upload again for this board instead: the likely fix for a clone with the old bootloader. */
@@ -19,6 +19,29 @@ export interface UploadProblem {
 }
 
 const has = (out: string, re: RegExp) => re.test(out);
+
+/** How long an upload may run before Kiungo stops it: a working one takes seconds (an ESP32's program is bigger). */
+export function uploadTimeoutMs(board: HardwareBoardId): number {
+  return board === "esp32" ? 120_000 : 60_000;
+}
+
+/** The upload ran past its time and Kiungo stopped it: almost always the wrong port, or a board that isn't answering. */
+export function uploadTimedOut(board: HardwareBoardId, port: string): UploadProblem {
+  const seconds = Math.round(uploadTimeoutMs(board) / 1000);
+  return {
+    id: "timed-out",
+    title: `The upload to ${port} ran for ${seconds} seconds, so Kiungo stopped it`,
+    steps: [
+      `Check Upload to: is ${port} your board? Unplug the board and see which port disappears from the list: that one is the board's.`,
+      "Check the USB cable is pushed in at both ends, or try another cable: some only carry power.",
+      "Close other programs that use the board: the Arduino IDE and its serial monitor, PuTTY, or another copy of Kiungo.",
+      "Upload again.",
+    ],
+  };
+}
+
+/** The person pressed Stop: nothing went wrong, and the port is free again. */
+export const UPLOAD_STOPPED: UploadProblem = { id: "stopped", title: "You stopped the upload", steps: [] };
 
 export function uploadProblem(output: string, board: HardwareBoardId, platform: HostPlatform): UploadProblem {
   const out = output;

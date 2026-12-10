@@ -19,7 +19,8 @@ import {
   type EdgeChange,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { getPinout, pinTone, type LabPin } from "@kiungo/core/lab/pinout";
+import { getPinout } from "@kiungo/core/lab/pinout";
+import { wireEnds, wireTone } from "@kiungo/core/lab/wire";
 import { nodeLayout } from "@kiungo/core/lab/layout";
 import { nextSelection } from "@kiungo/core/lab/selection";
 import { useLab } from "./store";
@@ -57,18 +58,8 @@ function toFlowNode(node: LabNode, selected: boolean, all: LabNode[] = [node], v
 /** Which way current or data moves along a wire, from the pins at each end. */
 function wireMeta(wire: LabWire, nodes: LabNode[]): WireEdgeData {
   const nodeOf = (id: string) => nodes.find((n) => n.id === id);
-  const pinOf = (nid: string, pid: string): LabPin | undefined => {
-    const n = nodeOf(nid);
-    return n ? getPinout(n.partId).pins.find((p) => p.id === pid) : undefined;
-  };
-  const a = pinOf(wire.from.node, wire.from.pin);
-  const b = pinOf(wire.to.node, wire.to.pin);
-  const boardIsSource = getPinout(nodeOf(wire.from.node)?.partId ?? "").controller;
-  const boardIsTarget = getPinout(nodeOf(wire.to.node)?.partId ?? "").controller;
-  const tones = [a, b].filter(Boolean).map((p) => pinTone(p!));
-  // A wire takes the color of what it carries: the peripheral's side says that best.
-  const peripheralPin = boardIsSource && !boardIsTarget ? b : !boardIsSource && boardIsTarget ? a : undefined;
-  const tone = tones.includes("power") ? "power" : tones.includes("ground") ? "ground" : peripheralPin ? pinTone(peripheralPin) : (tones.find((t) => t !== "muted" && t !== "digital") ?? tones[0] ?? "digital");
+  const { from: a, to: b, boardIsSource } = wireEnds(wire, nodes);
+  const tone = wireTone(wire, nodes);
   const partPin = boardIsSource ? b : a;
   const role = partPin?.role;
   // Into the part: supply, drive, PWM, the part's RX, MOSI, clock, select.
